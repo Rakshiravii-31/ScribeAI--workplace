@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ScribeAI Workspace</title>
+<meta name="claude:search" content="A study workspace demo with a document viewer, a chat that cites page numbers, and a multiple-choice quiz. Includes sample notes on system design and React architecture. Deep green and cream three-panel layout.">
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;background:#F5F3EC}</style>
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js"></script>
+<script>window.react = window.React;</script>
+<script src="https://cdn.jsdelivr.net/npm/lucide-react@0.383.0/dist/umd/lucide-react.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.26.4/babel.min.js"></script>
+</head>
+<body>
+<div id="root">Loading ScribeAI Workspace…</div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef } = React;
+const { Upload, FileText, Flame, Share2, ChevronLeft, ChevronRight, Minus, Plus, Highlighter, Send, Sparkles, Loader2 } = LucideReact;
+
+const G = "#0C3B2E";
+
+const mk = (id, title, pages) => ({ id, title, local: true, page_count: pages.length, pages_content: pages.map((p, i) => ({ page_number: i + 1, text: p.join("\n\n") })) });
+const SAMPLES = [
+  mk("demo-sys", "System_Design_Notes.pdf", [
+    ["Scalability is a system's ability to handle growing load. Vertical scaling adds power to one machine, while horizontal scaling adds more machines behind a load balancer.", "Load balancers distribute requests using round robin, least connections or consistent hashing. Health checks remove failed servers from rotation."],
+    ["Caching stores frequently read data in fast memory such as Redis. The cache-aside pattern reads the cache first and loads from the database on a miss.", "Cache entries need a time to live (TTL) or explicit invalidation, or clients will read stale data."],
+    ["Database replication copies data from a primary to read replicas, improving read throughput and availability. Asynchronous replicas can lag behind the primary.", "Sharding splits data across databases by a shard key. A poorly chosen key creates hot shards that receive most of the traffic."],
+    ["The CAP theorem says that during a network partition a distributed system must choose between consistency and availability.", "Message queues decouple producers from consumers and absorb traffic spikes. Consumers should be idempotent because messages may be delivered more than once."],
+  ]),
+  mk("demo-react", "React_Architecture_Docs.pdf", [
+    ["React builds interfaces from components. Each component is a function that returns a description of the UI based on its props and state.", "Data flows one way, from parent to child through props. Children report changes by calling callbacks."],
+    ["State should live in the closest common ancestor of the components that need it. This is called lifting state up.", "Values that can be computed from props or state should be derived during render instead of stored in separate state."],
+    ["Effects synchronize a component with external systems such as networks or subscriptions. The cleanup function runs before the effect re-runs and on unmount.", "Keys tell React which list items are the same between renders. Stable ids preserve state; array indexes can mix it up when items reorder."],
+    ["Context passes values deep into the tree without prop drilling. Every consumer re-renders when the context value changes.", "Memoization with memo, useMemo and useCallback skips repeated work, and should be applied after measuring a real performance problem."],
+  ]),
+];
+// [question, [correct, wrong, wrong, wrong], explanation, page]
+const BANK = {
+  "demo-sys": [
+    ["What does horizontal scaling add?", ["More machines", "A faster CPU", "More RAM to one server", "A larger disk"], "Horizontal scaling adds machines behind a load balancer.", 1],
+    ["In cache-aside, what happens on a miss?", ["Data is loaded from the database", "The request fails", "The cache is restarted", "A replica is promoted"], "The application falls back to the database.", 2],
+    ["What causes a hot shard?", ["A poorly chosen shard key", "Too many replicas", "A long TTL", "Health checks"], "A skewed key sends most traffic to one shard.", 3],
+    ["During a partition, CAP forces a choice between:", ["Consistency and availability", "Cost and speed", "Caching and sharding", "Reads and writes"], "Both cannot be fully kept during a partition.", 4],
+    ["Why should queue consumers be idempotent?", ["Messages may be delivered more than once", "Queues are always ordered", "Producers block", "To avoid sharding"], "Redelivery must not repeat side effects.", 4],
+  ],
+  "demo-react": [
+    ["Which direction does data flow in React?", ["Parent to child", "Child to parent through props", "Both ways automatically", "Sibling to sibling"], "Props pass down; callbacks report up.", 1],
+    ["Where should shared state live?", ["In the closest common ancestor", "In every component", "In a global variable", "In the DOM"], "This is lifting state up.", 2],
+    ["When does an effect cleanup run?", ["Before a re-run and on unmount", "Only on first mount", "Before every click", "Never automatically"], "Cleanup undoes the previous synchronization.", 3],
+    ["Why use stable ids as keys?", ["To preserve item state across reorders", "To style items", "To skip effects", "To create context"], "Keys identify items between renders.", 3],
+    ["When should you memoize?", ["After measuring a real problem", "On every value", "Never", "Only in effects"], "Memoization has a cost of its own.", 4],
+  ],
+};
+const shuffle = (a) => [...a].sort(() => Math.random() - 0.5);
+const sampleQuiz = (id) => shuffle(BANK[id] || BANK["demo-sys"]).map(([question, opts, explanation, pageNumber]) => {
+  const options = shuffle(opts);
+  return { question, options, correctIndex: options.indexOf(opts[0]), explanation, pageNumber };
+});
+
+const words = (s) => (s.toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter((w) => !["the", "and", "what", "how", "why", "does", "are", "this", "that", "with", "for"].includes(w));
+const score = (q, text) => { const set = new Set(words(text)); return words(q).filter((w) => set.has(w)).length; };
+const paragraphs = (text = "") => {
+  const blocks = text.split(/\n\s*\n/).filter((s) => s.trim());
+  return blocks.flatMap((b) => (b.length < 700 ? [b] : b.match(/[\s\S]{1,600}(\s|$)|[\s\S]{1,600}/g)));
+};
+const best = (doc, query, page) => {
+  let top = { s: 0, page: page || 1, i: 0, text: "" };
+  doc.pages_content.filter((p) => !page || p.page_number === page).forEach((p) =>
+    paragraphs(p.text).forEach((text, i) => { const s = score(query, text); if (s > top.s) top = { s, page: p.page_number, i, text }; }));
+  return top;
+};
+const localAnswer = (doc, q) => {
+  const hit = best(doc, q);
+  if (!hit.s) return { answer: "I couldn’t find that in this document. Try using terms that appear in its pages.", citations: [] };
+  return { answer: `${hit.text.trim()} [Page ${hit.page}]`, citations: [{ page: hit.page, snippet: hit.text }] };
+};
+const PROD_API_URL = "https://YOUR-RENDER-URL.onrender.com/api";
+// An empty hostname means the file was opened straight from disk.
+const IS_LOCAL = ["localhost", "127.0.0.1", ""].includes(window.location.hostname);
+const API_BASE_URL = IS_LOCAL ? "http://localhost:5000/api" : PROD_API_URL;
+// Pass no body for a GET request.
+const api = async (path, body) => {
+  const form = body instanceof FormData;
+  const options = body === undefined ? {} : { method: "POST", body: form ? body : JSON.stringify(body), headers: form ? {} : { "Content-Type": "application/json" } };
+  const res = await fetch(`${API_BASE_URL}${path}`, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+};
+
+function App() {
+  const [docs, setDocs] = useState(SAMPLES);
+  const [docId, setDocId] = useState("demo-sys");
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(100);
+  const [hlMode, setHlMode] = useState(false);
+  const [marks, setMarks] = useState({});
+  const [target, setTarget] = useState(null);
+  const [live, setLive] = useState(false);
+  const [msgs, setMsgs] = useState([{ role: "ai", docId: "demo-sys", text: "Ask me about the open document. For example, what is the CAP theorem?", citations: [] }]);
+  const [input, setInput] = useState("");
+  const [busy, setBusy] = useState({});
+  const [notice, setNotice] = useState("");
+  const [drag, setDrag] = useState(false);
+  const [stats, setStats] = useState({ asked: 0, quizzes: 0 });
+  const [quiz, setQuiz] = useState(() => ({ docId: "demo-sys", items: sampleQuiz("demo-sys") }));
+  const [qi, setQi] = useState(0);
+  const [picked, setPicked] = useState(null);
+  const [sent, setSent] = useState(false);
+  const passage = useRef(null);
+  const feed = useRef(null);
+  const fileInput = useRef(null);
+  const doc = docs.find((d) => d.id === docId);
+  const q = quiz.items[qi];
+  const loading = (k, v) => setBusy((b) => ({ ...b, [k]: v }));
+
+  useEffect(() => { feed.current?.scrollTo({ top: feed.current.scrollHeight, behavior: "smooth" }); }, [msgs, busy.chat]);
+  useEffect(() => { if (target) passage.current?.scrollIntoView({ behavior: "smooth", block: "center" }); }, [target]);
+
+  useEffect(() => {
+    api("/documents").then((saved) => {
+      setLive(true);
+      if (!saved.length) return setNotice("No saved documents yet. Upload one; samples are shown until then.");
+      setDocs((d) => [...saved, ...d.filter((x) => x.id.startsWith("local-"))]);
+      setDocId(saved[0].id); setPage(1);
+      setQuiz({ docId: saved[0].id, items: [] }); setQi(0); setPicked(null); setSent(false);
+    }).catch((e) => { if (!(e instanceof TypeError)) setNotice(`Couldn't load saved documents: ${e.message}`); });
+  }, []);
+
+  const open = (id) => { setDocId(id); setPage(1); setTarget(null); };
+
+  // Returns live data, or the fallback only when the server can't be reached.
+  const request = async (path, body, fallback) => {
+    try { const data = await api(path, body); setLive(true); return data; }
+    catch (e) { if (!(e instanceof TypeError)) throw e; setLive(false); return fallback(); }
+  };
+
+  const upload = async (file) => {
+    if (!file) return;
+    if (!/\.(pdf|txt|md)$/i.test(file.name)) return setNotice("Choose a .pdf, .txt or .md file.");
+    if (file.size > 15 * 1024 * 1024) return setNotice("Choose a file under 15 MB.");
+    loading("upload", true); setNotice("");
+    const form = new FormData(); form.append("file", file);
+    try {
+      const saved = await request("/upload", form, async () => {
+        if (/\.pdf$/i.test(file.name)) return null;
+        const pages = (await file.text()).match(/[\s\S]{1,1800}(\s|$)|[\s\S]{1,1800}/g);
+        if (!pages) throw new Error("That file is empty.");
+        return { id: `local-${Date.now()}`, title: file.name, local: true, page_count: pages.length, pages_content: pages.map((text, i) => ({ page_number: i + 1, text })) };
+      });
+      if (!saved) return setNotice("Reading PDFs needs the backend. The sample documents are ready to use meanwhile.");
+      setDocs((d) => [saved, ...(saved.local ? d : d.filter((x) => !x.id.startsWith("demo-")))]); open(saved.id);
+    } catch (e) { setNotice(e.message); }
+    finally { loading("upload", false); }
+  };
+
+  const ask = async (e) => {
+    e.preventDefault();
+    const question = input.trim();
+    if (!question || busy.chat) return;
+    const d = doc;
+    setInput(""); loading("chat", true);
+    setMsgs((m) => [...m, { role: "user", text: question }]);
+    setStats((s) => ({ ...s, asked: s.asked + 1 }));
+    try {
+      const r = d.local ? await localFirst(d, question) : await request("/chat", { documentId: d.id, question }, () => localAnswer(d, question));
+      setMsgs((m) => [...m, { role: "ai", docId: d.id, text: r.answer, citations: r.citations || [] }]);
+    } catch (err) { setMsgs((m) => [...m, { role: "ai", docId: d.id, text: err.message, citations: [] }]); }
+    finally { loading("chat", false); }
+  };
+  // Sample and offline uploads don't exist on the server, so they are answered in the browser.
+  const localFirst = async (d, question) => localAnswer(d, question);
+
+  const newQuiz = async () => {
+    const d = doc;
+    loading("quiz", true); setNotice("");
+    try {
+      const offline = () => sampleQuiz(d.id);
+      const items = d.local ? offline() : await request("/quiz", { documentId: d.id }, offline);
+      const list = Array.isArray(items) ? items : items.questions;
+      if (!list?.length) throw new Error("No questions came back. Try again.");
+      const isSample = d.local ? !BANK[d.id] : list[0].question && BANK["demo-sys"].some((b) => b[0] === list[0].question);
+      if (isSample) setNotice("Showing the System Design sample quiz. Connect the backend and upload this file to quiz yourself on it.");
+      setQuiz({ docId: isSample ? "demo-sys" : d.id, items: list });
+      setQi(0); setPicked(null); setSent(false);
+      setStats((s) => ({ ...s, quizzes: s.quizzes + 1 }));
+    } catch (e) { setNotice(e.message); }
+    finally { loading("quiz", false); }
+  };
+
+  const jump = (id, n, snippet) => {
+    const d = docs.find((x) => x.id === id);
+    if (!d) return;
+    const num = Math.min(Math.max(n, 1), d.page_count);
+    const { i } = best(d, snippet || "", num);
+    setDocId(id); setPage(num);
+    setMarks((m) => ({ ...m, [`${id}:${num}:${i}`]: "cited" }));
+    setTarget({ key: `${id}:${num}:${i}`, at: Date.now() });
+  };
+
+  const share = async () => {
+    if (IS_LOCAL) return setNotice("Deploy the app first to get a shareable link.");
+    try { await navigator.clipboard.writeText(window.location.href); setNotice("Workspace link copied."); }
+    catch { setNotice(`Copy this link: ${window.location.href}`); }
+  };
+
+  const rich = (m) => m.text.split(/(\[Page \d+\])/g).map((part, i) => {
+    const hit = part.match(/^\[Page (\d+)\]$/);
+    if (!hit) return part;
+    const n = Number(hit[1]);
+    return <button key={i} onClick={() => jump(m.docId, n, m.citations.find((c) => c.page === n)?.snippet || m.text)} className="mx-0.5 rounded-full bg-[#FFBA00] px-2 py-0.5 text-xs font-bold text-[#0C3B2E] hover:brightness-110">{part}</button>;
+  });
+
+  const tool = "rounded-md p-1.5 hover:bg-[#BB8A52]/20 disabled:opacity-30";
+  const sage = "rounded-lg bg-[#6D9773] px-3 py-2 text-sm font-semibold text-white hover:brightness-110 disabled:opacity-50";
+  const card = "flex flex-col rounded-2xl bg-[#0C3B2E] p-4 text-[#F5F3EC]";
+
+  return (
+    <div className="flex min-h-screen flex-col bg-[#F5F3EC] text-[#0C3B2E] lg:h-screen">
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+      body{margin:0;font-family:'Plus Jakarta Sans',sans-serif}.serif{font-family:'Playfair Display',serif}
+      @keyframes flash{0%,50%{background:#FFBA00;box-shadow:0 0 0 6px #FFBA0066}25%,75%{background:#FFBA004d}}.flash{animation:flash 1.6s ease}
+      :focus-visible{outline:2px solid #BB8A52;outline-offset:2px}@media(prefers-reduced-motion:reduce){.flash{animation:none}}`}</style>
+
+      <header className="flex flex-wrap items-center gap-3 border-b-4 border-[#BB8A52] px-4 py-3 text-[#F5F3EC]" style={{ background: G }}>
+        <h1 className="serif text-xl font-bold">ScribeAI Workspace</h1>
+        <span className="truncate text-sm opacity-75">Courses / {doc.title.replace(/\.\w+$/, "").replace(/_/g, " ")}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2 text-sm">
+          <span className="flex items-center gap-1 rounded-full bg-[#FFBA00] px-3 py-1 font-bold text-[#0C3B2E]"><Flame size={15} />12 Day Streak</span>
+          <span className={`rounded-full border px-3 py-1 ${live ? "border-green-400 bg-green-700 text-white" : "border-[#BB8A52]"}`}>{live ? "Supabase Live" : "Demo Mode"}</span>
+          <button onClick={share} className={`${sage} flex items-center gap-1`}><Share2 size={15} />Share Workspace</button>
+        </div>
+      </header>
+      {notice && <button role="status" onClick={() => setNotice("")} className="bg-[#FFBA00]/30 px-4 py-2 text-left text-sm">{notice} (dismiss)</button>}
+
+      <main className="grid min-h-0 flex-1 gap-4 p-4 lg:grid-cols-[16rem_1fr_23rem] lg:grid-rows-1">
+        <aside className="flex min-h-0 flex-col gap-3">
+          <h2 className="serif rounded-xl bg-[#0C3B2E] px-4 py-3 text-lg text-[#F5F3EC]">Documents & Notes</h2>
+          <button onClick={() => fileInput.current.click()} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+            onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files[0]); }} disabled={busy.upload}
+            className={`flex flex-col items-center gap-1 rounded-xl border-2 border-dashed border-[#BB8A52] p-4 text-sm ${drag ? "bg-[#FFBA00]/30" : "bg-white"}`}>
+            {busy.upload ? <Loader2 className="animate-spin" /> : <Upload />}
+            <b>{busy.upload ? "Indexing…" : "Drop a file or browse"}</b><span className="text-xs">PDF, TXT or MD</span>
+          </button>
+          <input ref={fileInput} type="file" accept=".pdf,.txt,.md" hidden onChange={(e) => { upload(e.target.files[0]); e.target.value = ""; }} />
+          <ul className="min-h-0 flex-1 space-y-2 overflow-auto">
+            {docs.map((d) => (
+              <li key={d.id}><button onClick={() => open(d.id)} className={`w-full rounded-xl border p-3 text-left ${d.id === docId ? "border-[#FFBA00] bg-[#FFBA00]/20" : "border-[#BB8A52]/40 bg-white"}`}>
+                <span className="flex gap-2 text-sm font-semibold"><FileText size={16} className="shrink-0" /><span className="break-all">{d.title}</span></span>
+                <span className="mt-1 flex justify-between text-xs">{d.page_count} pages<span className={`rounded-full px-2 text-white ${d.local ? "bg-[#BB8A52]" : "bg-[#6D9773]"}`}>Indexed</span></span>
+              </button></li>
+            ))}
+          </ul>
+          <div className={card}>
+            <h3 className="serif mb-2">Workspace Stats</h3>
+            {[["Total docs", docs.length], ["Questions asked", stats.asked], ["Quizzes generated", stats.quizzes]].map(([k, v]) => <div key={k} className="flex justify-between text-sm"><span>{k}</span><b className="text-[#FFBA00]">{v}</b></div>)}
+          </div>
+        </aside>
+
+        <section className="flex min-h-[32rem] min-w-0 flex-col rounded-2xl border border-[#BB8A52]/50 lg:min-h-0">
+          <div className="flex flex-wrap items-center gap-2 border-b border-[#BB8A52]/50 p-3 text-sm">
+            <h2 className="serif min-w-0 flex-1 truncate text-lg">{doc.title}</h2>
+            <button aria-label="Previous page" className={tool} disabled={page <= 1} onClick={() => setPage(page - 1)}><ChevronLeft size={16} /></button>
+            <span>Page {page} of {doc.page_count}</span>
+            <button aria-label="Next page" className={tool} disabled={page >= doc.page_count} onClick={() => setPage(page + 1)}><ChevronRight size={16} /></button>
+            <button aria-label="Zoom out" className={tool} disabled={zoom <= 70} onClick={() => setZoom(zoom - 10)}><Minus size={16} /></button>
+            <span>{zoom}%</span>
+            <button aria-label="Zoom in" className={tool} disabled={zoom >= 180} onClick={() => setZoom(zoom + 10)}><Plus size={16} /></button>
+            <button aria-pressed={hlMode} onClick={() => setHlMode(!hlMode)} className={`flex items-center gap-1 rounded-lg px-2 py-1.5 font-semibold ${hlMode ? "bg-[#FFBA00]" : "border border-[#BB8A52]"}`}><Highlighter size={15} />Highlight Mode</button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto p-4">
+            <article className="mx-auto min-h-full max-w-2xl bg-white p-8 shadow-lg" style={{ fontSize: `${zoom}%` }}>
+              {hlMode && <p className="mb-4 text-xs text-[#BB8A52]">Click a passage to add or remove a highlight.</p>}
+              {paragraphs(doc.pages_content.find((p) => p.page_number === page)?.text).map((text, i) => {
+                const key = `${docId}:${page}:${i}`;
+                const mark = marks[key];
+                const hit = target?.key === key;
+                return (
+                  <p key={hit ? key + target.at : key} ref={hit ? passage : null} tabIndex={hlMode ? 0 : undefined}
+                    onClick={() => hlMode && setMarks((m) => ({ ...m, [key]: m[key] ? null : "mine" }))}
+                    onKeyDown={(e) => hlMode && e.key === "Enter" && e.currentTarget.click()}
+                    className={`relative mb-6 whitespace-pre-wrap rounded p-2 leading-7 ${mark ? "bg-[#FFBA00]/30" : ""} ${hit ? "flash" : ""} ${hlMode ? "cursor-pointer" : ""}`}>
+                    {mark === "cited" && <span className="absolute -top-3 right-2 rounded-full bg-[#FFBA00] px-2 text-xs font-bold leading-5">[Page {page}] Cited in AI Chat</span>}
+                    {text}
+                  </p>
+                );
+              })}
+            </article>
+          </div>
+        </section>
+
+        <div className="flex min-h-0 flex-col gap-4">
+          <section className={`${card} h-96 lg:h-auto lg:min-h-0 lg:flex-1`}>
+            <h2 className="serif mb-2 text-lg">AI Chat</h2>
+            <div ref={feed} className="min-h-0 flex-1 space-y-2 overflow-auto" aria-live="polite">
+              {msgs.map((m, i) => <div key={i} className={`whitespace-pre-wrap rounded-xl p-3 text-sm ${m.role === "user" ? "ml-8 bg-[#6D9773]" : "mr-4 bg-white/10"}`}>{m.role === "ai" ? rich(m) : m.text}</div>)}
+              {busy.chat && <Loader2 className="animate-spin" />}
+            </div>
+            <form onSubmit={ask} className="mt-2 flex gap-2">
+              <input value={input} onChange={(e) => setInput(e.target.value)} aria-label="Question" placeholder="Ask about this document" className="min-w-0 flex-1 rounded-lg bg-white px-3 text-sm text-[#0C3B2E]" />
+              <button aria-label="Send" className={sage} disabled={busy.chat || !input.trim()}><Send size={16} /></button>
+            </form>
+          </section>
+
+          <section className={`${card} lg:max-h-[55%] lg:overflow-auto`}>
+            <div className="flex items-center justify-between">
+              <span className="rounded-full bg-[#FFBA00] px-3 py-1 text-xs font-bold text-[#0C3B2E]">QUIZ • 5 Questions</span>
+              {q && <span className="text-xs">{qi + 1} / {quiz.items.length}</span>}
+            </div>
+            <p className="serif my-3">{q ? q.question : "Press Generate New Quiz to make questions from the open document."}</p>
+            {q?.options.map((o, i) => (
+              <button key={i} disabled={sent} aria-pressed={picked === i} onClick={() => setPicked(i)}
+                className={`mb-2 flex gap-2 rounded-lg border p-2 text-left text-sm ${sent && i === q.correctIndex ? "border-green-400 bg-green-600" : sent && i === picked ? "border-red-400 bg-red-600" : picked === i ? "border-[#FFBA00] bg-[#FFBA00] text-[#0C3B2E]" : "border-[#BB8A52]"}`}>
+                <b>{"ABCD"[i]}</b>{o.replace(/^[A-D][.)]\s*/, "")}
+              </button>
+            ))}
+            {sent && <p className="mb-2 text-sm" role="status"><b>{picked === q.correctIndex ? "Correct. " : "Not quite. "}</b>{q.explanation} {rich({ docId: quiz.docId, text: `[Page ${q.pageNumber}]`, citations: [{ page: q.pageNumber, snippet: `${q.explanation} ${q.options[q.correctIndex]}` }] })}</p>}
+            <div className="flex flex-wrap gap-2">
+              {!sent ? <button className={sage} disabled={picked === null} onClick={() => setSent(true)}>Submit Answer</button>
+                : qi < quiz.items.length - 1 && <button className={sage} onClick={() => { setQi(qi + 1); setPicked(null); setSent(false); }}>Next question</button>}
+              <button className={`${sage} flex items-center gap-1`} disabled={busy.quiz} onClick={newQuiz}>{busy.quiz ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}Generate New Quiz</button>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
