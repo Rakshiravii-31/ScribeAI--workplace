@@ -79,7 +79,7 @@ const localAnswer = (doc, q) => {
 const PROD_API_URL = "https://YOUR-RENDER-URL.onrender.com/api";
 // An empty hostname means the file was opened straight from disk.
 const IS_LOCAL = ["localhost", "127.0.0.1", ""].includes(window.location.hostname);
-const API_BASE_URL = IS_LOCAL ? "http://localhost:5000/api" : PROD_API_URL;
+const API_BASE_URL = IS_LOCAL ? "https://scribeai-workplace.onrender.com" : PROD_API_URL;
 // Pass no body for a GET request.
 const api = async (path, body) => {
   const form = body instanceof FormData;
